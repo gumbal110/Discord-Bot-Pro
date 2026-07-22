@@ -1,0 +1,372 @@
+"""
+database/sqlite.py — Capa de acceso a datos con aiosqlite.
+Todas las operaciones son async y seguras para multi-guild.
+"""
+
+import aiosqlite
+import asyncio
+from datetime import datetime
+from typing import Optional
+
+import sys
+import os
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from config import DATABASE_PATH
+
+
+class Database:
+    """Gestor de base de datos SQLite para el sistema de tickets."""
+
+    def __init__(self, path: str = DATABASE_PATH):
+        self.path = path
+        self._lock = asyncio.Lock()
+
+    # ──────────────────────────────────────────────────────────────────────────
+    # Inicialización
+    # ──────────────────────────────────────────────────────────────────────────
+
+    async def init(self) -> None:
+        """Crea las tablas si no existen y aplica PRAGMA de rendimiento."""
+        async with aiosqlite.connect(self.path) as db:
+            db.row_factory = aiosqlite.Row
+            await db.execute("PRAGMA journal_mode=WAL")
+            await db.execute("PRAGMA foreign_keys=ON")
+
+            # ── Tabla: tickets ────────────────────────────────────────────────
+            await db.execute("""
+                CREATE TABLE IF NOT EXISTS tickets (
+                    ticket_id   INTEGER PRIMARY KEY AUTOINCREMENT,
+                    guild_id    INTEGER NOT NULL,
+                    user_id     INTEGER NOT NULL,
+                    channel_id  INTEGER NOT NULL UNIQUE,
+                    category    TEXT    NOT NULL,
+                    claimed_by  INTEGER,
+                    created_at  TEXT    NOT NULL,
+                    closed_at   TEXT,
+                    status      TEXT    NOT NULL DEFAULT 'open'
+                )
+            """)
+
+            # ── Tabla: ticket_categories ──────────────────────────────────────
+            await db.execute("""
+                CREATE TABLE IF NOT EXISTS ticket_categories (
+                    id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+                    guild_id            INTEGER NOT NULL,
+                    category_name       TEXT    NOT NULL,
+                    emoji               TEXT    NOT NULL DEFAULT '🎫',
+                    description         TEXT    NOT NULL DEFAULT 'Abre un ticket en esta categoría',
+                    discord_category_id INTEGER,
+                    UNIQUE(guild_id, category_name)
+                )
+            """)
+
+            # ── Tabla: ticket_roles ───────────────────────────────────────────
+            await db.execute("""
+                CREATE TABLE IF NOT EXISTS ticket_roles (
+                    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+                    guild_id        INTEGER NOT NULL,
+                    ticket_category TEXT    NOT NULL,
+                    role_id         INTEGER NOT NULL,
+                    UNIQUE(guild_id, ticket_category, role_id)
+                )
+            """)
+
+            # ── Tabla: panel_config ───────────────────────────────────────────
+            await db.execute("""
+                CREATE TABLE IF NOT EXISTS panel_config (
+                    guild_id    INTEGER PRIMARY KEY,
+                    title       TEXT    NOT NULL DEFAULT '🎫 Sistema de Tickets',
+                    description TEXT    NOT NULL DEFAULT 'Selecciona una categoría del menú para abrir un ticket.',
+                    banner      TEXT,
+                    icon        TEXT,
+                    color       TEXT    NOT NULL DEFAULT '5865F2',
+                    footer      TEXT    NOT NULL DEFAULT 'Latin Universe • Sistema de Tickets',
+                    channel_id  INTEGER,
+                    message_id  INTEGER
+                )
+            """)
+
+            # ── Tabla: guild_config (logs, etc.) ──────────────────────────────
+            await db.execute("""
+                CREATE TABLE IF NOT EXISTS guild_config (
+                    guild_id         INTEGER PRIMARY KEY,
+                    logs_channel_id  INTEGER
+                )
+            """)
+
+            await db.commit()
+
+    # ──────────────────────────────────────────────────────────────────────────
+    # Tickets
+    # ──────────────────────────────────────────────────────────────────────────
+
+    async def create_ticket(
+        self,
+        guild_id: int,
+        user_id: int,
+        channel_id: int,
+        category: str,
+    ) -> int:
+        """Crea un ticket y devuelve su ticket_id."""
+        async with aiosqlite.connect(self.path) as db:
+            cursor = await db.execute(
+                """INSERT INTO tickets (guild_id, user_id, channel_id, category, created_at, status)
+                   VALUES (?, ?, ?, ?, ?, 'open')""",
+                (guild_id, user_id, channel_id, category, datetime.utcnow().isoformat()),
+            )
+            await db.commit()
+            return cursor.lastrowid
+
+    async def get_ticket_by_channel(self, channel_id: int) -> Optional[dict]:
+        """Obtiene un ticket por su channel_id."""
+        async with aiosqlite.connect(self.path) as db:
+            db.row_factory = aiosqlite.Row
+            async with db.execute(
+                "SELECT * FROM tickets WHERE channel_id = ?", (channel_id,)
+            ) as cursor:
+                row = await cursor.fetchone()
+                return dict(row) if row else None
+
+    async def claim_ticket(self, channel_id: int, claimer_id: int) -> bool:
+        """Marca un ticket como reclamado. Devuelve True si se modificó."""
+        async with aiosqlite.connect(self.path) as db:
+            cursor = await db.execute(
+                "UPDATE tickets SET claimed_by = ? WHERE channel_id = ? AND status = 'open'",
+                (claimer_id, channel_id),
+            )
+            await db.commit()
+            return cursor.rowcount > 0
+
+    async def close_ticket(self, channel_id: int) -> bool:
+        """Cierra un ticket. Devuelve True si se modificó."""
+        async with aiosqlite.connect(self.path) as db:
+            cursor = await db.execute(
+                """UPDATE tickets SET status = 'closed', closed_at = ?
+                   WHERE channel_id = ? AND status = 'open'""",
+                (datetime.utcnow().isoformat(), channel_id),
+            )
+            await db.commit()
+            return cursor.rowcount > 0
+
+    async def get_open_ticket_by_user(self, guild_id: int, user_id: int, category: str) -> Optional[dict]:
+        """Comprueba si el usuario ya tiene un ticket abierto en esa categoría."""
+        async with aiosqlite.connect(self.path) as db:
+            db.row_factory = aiosqlite.Row
+            async with db.execute(
+                """SELECT * FROM tickets WHERE guild_id=? AND user_id=? AND category=? AND status='open'""",
+                (guild_id, user_id, category),
+            ) as cursor:
+                row = await cursor.fetchone()
+                return dict(row) if row else None
+
+    # ──────────────────────────────────────────────────────────────────────────
+    # Categorías
+    # ──────────────────────────────────────────────────────────────────────────
+
+    async def get_categories(self, guild_id: int) -> list[dict]:
+        """Devuelve todas las categorías configuradas para un guild."""
+        async with aiosqlite.connect(self.path) as db:
+            db.row_factory = aiosqlite.Row
+            async with db.execute(
+                "SELECT * FROM ticket_categories WHERE guild_id = ? ORDER BY id",
+                (guild_id,),
+            ) as cursor:
+                rows = await cursor.fetchall()
+                return [dict(r) for r in rows]
+
+    async def get_category(self, guild_id: int, category_name: str) -> Optional[dict]:
+        """Devuelve una categoría específica."""
+        async with aiosqlite.connect(self.path) as db:
+            db.row_factory = aiosqlite.Row
+            async with db.execute(
+                "SELECT * FROM ticket_categories WHERE guild_id=? AND category_name=?",
+                (guild_id, category_name),
+            ) as cursor:
+                row = await cursor.fetchone()
+                return dict(row) if row else None
+
+    async def create_category(
+        self,
+        guild_id: int,
+        category_name: str,
+        emoji: str,
+        description: str,
+        discord_category_id: Optional[int] = None,
+    ) -> bool:
+        """Crea una categoría. Devuelve True si se insertó, False si ya existe."""
+        try:
+            async with aiosqlite.connect(self.path) as db:
+                await db.execute(
+                    """INSERT INTO ticket_categories (guild_id, category_name, emoji, description, discord_category_id)
+                       VALUES (?, ?, ?, ?, ?)""",
+                    (guild_id, category_name, emoji, description, discord_category_id),
+                )
+                await db.commit()
+            return True
+        except aiosqlite.IntegrityError:
+            return False
+
+    async def update_category(
+        self,
+        guild_id: int,
+        category_name: str,
+        emoji: Optional[str] = None,
+        description: Optional[str] = None,
+        discord_category_id: Optional[int] = None,
+    ) -> bool:
+        """Actualiza campos de una categoría."""
+        fields = []
+        values = []
+        if emoji is not None:
+            fields.append("emoji = ?")
+            values.append(emoji)
+        if description is not None:
+            fields.append("description = ?")
+            values.append(description)
+        if discord_category_id is not None:
+            fields.append("discord_category_id = ?")
+            values.append(discord_category_id)
+        if not fields:
+            return False
+        values.extend([guild_id, category_name])
+        async with aiosqlite.connect(self.path) as db:
+            cursor = await db.execute(
+                f"UPDATE ticket_categories SET {', '.join(fields)} WHERE guild_id=? AND category_name=?",
+                values,
+            )
+            await db.commit()
+            return cursor.rowcount > 0
+
+    async def delete_category(self, guild_id: int, category_name: str) -> bool:
+        """Elimina una categoría y sus roles asociados."""
+        async with aiosqlite.connect(self.path) as db:
+            await db.execute(
+                "DELETE FROM ticket_roles WHERE guild_id=? AND ticket_category=?",
+                (guild_id, category_name),
+            )
+            cursor = await db.execute(
+                "DELETE FROM ticket_categories WHERE guild_id=? AND category_name=?",
+                (guild_id, category_name),
+            )
+            await db.commit()
+            return cursor.rowcount > 0
+
+    async def set_category_discord_channel(
+        self, guild_id: int, category_name: str, discord_category_id: int
+    ) -> bool:
+        async with aiosqlite.connect(self.path) as db:
+            cursor = await db.execute(
+                "UPDATE ticket_categories SET discord_category_id=? WHERE guild_id=? AND category_name=?",
+                (discord_category_id, guild_id, category_name),
+            )
+            await db.commit()
+            return cursor.rowcount > 0
+
+    # ──────────────────────────────────────────────────────────────────────────
+    # Roles de ticket
+    # ──────────────────────────────────────────────────────────────────────────
+
+    async def add_role(self, guild_id: int, ticket_category: str, role_id: int) -> bool:
+        """Añade un rol a una categoría. Devuelve False si ya existía."""
+        try:
+            async with aiosqlite.connect(self.path) as db:
+                await db.execute(
+                    "INSERT INTO ticket_roles (guild_id, ticket_category, role_id) VALUES (?, ?, ?)",
+                    (guild_id, ticket_category, role_id),
+                )
+                await db.commit()
+            return True
+        except aiosqlite.IntegrityError:
+            return False
+
+    async def remove_role(self, guild_id: int, ticket_category: str, role_id: int) -> bool:
+        """Elimina un rol de una categoría."""
+        async with aiosqlite.connect(self.path) as db:
+            cursor = await db.execute(
+                "DELETE FROM ticket_roles WHERE guild_id=? AND ticket_category=? AND role_id=?",
+                (guild_id, ticket_category, role_id),
+            )
+            await db.commit()
+            return cursor.rowcount > 0
+
+    async def get_roles(self, guild_id: int, ticket_category: str) -> list[int]:
+        """Devuelve los role_ids configurados para una categoría."""
+        async with aiosqlite.connect(self.path) as db:
+            db.row_factory = aiosqlite.Row
+            async with db.execute(
+                "SELECT role_id FROM ticket_roles WHERE guild_id=? AND ticket_category=?",
+                (guild_id, ticket_category),
+            ) as cursor:
+                rows = await cursor.fetchall()
+                return [r["role_id"] for r in rows]
+
+    # ──────────────────────────────────────────────────────────────────────────
+    # Panel config
+    # ──────────────────────────────────────────────────────────────────────────
+
+    async def get_panel_config(self, guild_id: int) -> Optional[dict]:
+        async with aiosqlite.connect(self.path) as db:
+            db.row_factory = aiosqlite.Row
+            async with db.execute(
+                "SELECT * FROM panel_config WHERE guild_id=?", (guild_id,)
+            ) as cursor:
+                row = await cursor.fetchone()
+                return dict(row) if row else None
+
+    async def upsert_panel_config(self, guild_id: int, **kwargs) -> None:
+        """Crea o actualiza la configuración del panel."""
+        existing = await self.get_panel_config(guild_id)
+        async with aiosqlite.connect(self.path) as db:
+            if not existing:
+                await db.execute(
+                    "INSERT INTO panel_config (guild_id) VALUES (?)", (guild_id,)
+                )
+                await db.commit()
+
+            fields = [f"{k} = ?" for k in kwargs]
+            values = list(kwargs.values()) + [guild_id]
+            if fields:
+                await db.execute(
+                    f"UPDATE panel_config SET {', '.join(fields)} WHERE guild_id=?",
+                    values,
+                )
+                await db.commit()
+
+    async def get_all_panels(self) -> list[dict]:
+        """Devuelve todos los paneles (para restaurar views al iniciar)."""
+        async with aiosqlite.connect(self.path) as db:
+            db.row_factory = aiosqlite.Row
+            async with db.execute(
+                "SELECT * FROM panel_config WHERE channel_id IS NOT NULL AND message_id IS NOT NULL"
+            ) as cursor:
+                rows = await cursor.fetchall()
+                return [dict(r) for r in rows]
+
+    # ──────────────────────────────────────────────────────────────────────────
+    # Guild config (logs)
+    # ──────────────────────────────────────────────────────────────────────────
+
+    async def get_guild_config(self, guild_id: int) -> Optional[dict]:
+        async with aiosqlite.connect(self.path) as db:
+            db.row_factory = aiosqlite.Row
+            async with db.execute(
+                "SELECT * FROM guild_config WHERE guild_id=?", (guild_id,)
+            ) as cursor:
+                row = await cursor.fetchone()
+                return dict(row) if row else None
+
+    async def set_logs_channel(self, guild_id: int, channel_id: int) -> None:
+        async with aiosqlite.connect(self.path) as db:
+            await db.execute(
+                """INSERT INTO guild_config (guild_id, logs_channel_id) VALUES (?, ?)
+                   ON CONFLICT(guild_id) DO UPDATE SET logs_channel_id=excluded.logs_channel_id""",
+                (guild_id, channel_id),
+            )
+            await db.commit()
+
+    async def reset_guild(self, guild_id: int) -> None:
+        """Elimina toda la configuración de un guild."""
+        async with aiosqlite.connect(self.path) as db:
+            for table in ("tickets", "ticket_categories", "ticket_roles", "panel_config", "guild_config"):
+                await db.execute(f"DELETE FROM {table} WHERE guild_id=?", (guild_id,))
+            await db.commit()

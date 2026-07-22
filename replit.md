@@ -1,45 +1,68 @@
-# [Project name]
+# Latin Universe Tickets Bot
 
-_Replace the heading above with the project's name, and this line with one sentence describing what this app does for users._
+Bot de Discord premium de tickets para el servidor **Latin Universe**. Sistema modular y escalable con panel interactivo, categorías configurables, roles, logs y todos los comandos Slash necesarios.
 
 ## Run & Operate
 
-- `pnpm --filter @workspace/api-server run dev` — run the API server (port 5000)
-- `pnpm run typecheck` — full typecheck across all packages
-- `pnpm run build` — typecheck + build all packages
-- `pnpm --filter @workspace/api-spec run codegen` — regenerate API hooks and Zod schemas from the OpenAPI spec
-- `pnpm --filter @workspace/db run push` — push DB schema changes (dev only)
-- Required env: `DATABASE_URL` — Postgres connection string
+- **Iniciar el bot:** El workflow `Bot: Latin Universe` ejecuta `python bot/main.py`
+- **Instalar dependencias:** `pip3 install -r bot/requirements.txt`
+- **Required env:** `DISCORD_TOKEN` — Token del bot obtenido desde Discord Developer Portal
 
 ## Stack
 
-- pnpm workspaces, Node.js 24, TypeScript 5.9
-- API: Express 5
-- DB: PostgreSQL + Drizzle ORM
-- Validation: Zod (`zod/v4`), `drizzle-zod`
-- API codegen: Orval (from OpenAPI spec)
-- Build: esbuild (CJS bundle)
+- Python 3.12+
+- discord.py 2.x (slash commands, persistent views, UI components)
+- aiosqlite (SQLite async)
+- Arquitectura modular con cogs
 
 ## Where things live
 
-_Populate as you build — short repo map plus pointers to the source-of-truth file for DB schema, API contracts, theme files, etc._
+```
+bot/
+├── main.py              # Punto de entrada, setup del bot
+├── config.py            # Configuración (lee DISCORD_TOKEN del entorno)
+├── config.example.py    # Ejemplo de configuración
+├── requirements.txt     # Dependencias Python
+├── database/
+│   └── sqlite.py        # Toda la lógica de acceso a datos (SQLite)
+├── cogs/
+│   ├── tickets.py       # Vistas persistentes, creación de canales, claim/close
+│   ├── commands.py      # Todos los slash commands (/ticket ...)
+│   └── logs.py          # Sistema de logs al canal configurado
+└── utils/
+    ├── embeds.py        # Constructores de embeds Discord
+    └── permissions.py   # Verificación de roles autorizados
+```
+
+## Comandos Slash disponibles
+
+| Comando | Descripción |
+|---|---|
+| `/ticket setup` | Crea las 7 categorías predeterminadas |
+| `/ticket config` | Muestra la configuración actual |
+| `/ticket reset` | Elimina toda la configuración del servidor |
+| `/ticket panel create` | Envía el panel con dropdown en el canal actual |
+| `/ticket panel edit` | Edita el panel ya enviado |
+| `/ticket category create` | Crea una categoría nueva |
+| `/ticket category delete` | Elimina una categoría |
+| `/ticket category list` | Lista todas las categorías y sus roles |
+| `/ticket category roles` | Muestra roles de una categoría |
+| `/ticket category add-role` | Asigna un rol a una categoría |
+| `/ticket category remove-role` | Elimina un rol de una categoría |
+| `/ticket category set` | Asigna categoría de Discord donde se crearán canales |
+| `/ticket logs set` | Configura el canal de logs |
 
 ## Architecture decisions
 
-_Populate as you build — non-obvious choices a reader couldn't infer from the code (3-5 bullets)._
-
-## Product
-
-_Describe the high-level user-facing capabilities of this app once they exist._
+- **Multi-guild:** Toda la DB tiene `guild_id` para soportar múltiples servidores.
+- **Persistent views:** Los botones Reclamar/Cerrar se restauran tras reiniciar el bot re-editando los mensajes de panel con views frescas cargadas desde DB.
+- **Permisos granulares:** Solo los roles configurados por categoría pueden ver/reclamar/cerrar tickets; ni los administradores tienen acceso automático.
+- **Sin placeholders:** Todo el código es funcional y usa datos reales de la DB.
+- **DEV_GUILD_ID:** Configurable en `config.py` para sincronización instantánea de slash commands en desarrollo.
 
 ## User preferences
 
-_Populate as you build — explicit user instructions worth remembering across sessions._
-
-## Gotchas
-
-_Populate as you build — sharp edges, "always run X before Y" rules._
-
-## Pointers
-
-- See the `pnpm-workspace` skill for workspace structure, TypeScript setup, and package details
+- Bot en Python 3.12+, discord.py 2.x, SQLite
+- Arquitectura limpia y modular
+- Sistema estilo bot premium (Ticket Tool)
+- Multi-guild, configurable completamente por comandos slash

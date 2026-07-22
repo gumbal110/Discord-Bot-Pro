@@ -1,0 +1,340 @@
+Quiero que desarrolles un bot de Discord profesional especializado únicamente en un sistema avanzado de tickets para mi servidor "Latin Universe".
+
+El bot debe estar desarrollado en:
+
+- Lenguaje: Python 3.12+
+- Librería Discord: discord.py 2.x
+- Base de datos: SQLite
+- Arquitectura limpia, modular y escalable.
+
+NO quiero un bot básico. Quiero un sistema de tickets estilo bot premium, con un panel moderno y completamente personalizable mediante comandos Slash (/).
+
+========================
+FUNCIONES PRINCIPALES
+========================
+
+Crear un sistema de tickets mediante un panel con Dropdown Menu (Select Menu).
+
+El usuario deberá poder abrir un ticket seleccionando una categoría desde un menú desplegable.
+
+Categorías iniciales:
+
+🛠️ Soporte General
+🚨 Reportar Usuario
+🐞 Reportar Error
+🤝 Alianzas
+🎉 Eventos
+💎 Donaciones / VIP
+👑 Contactar Administración
+
+Cada categoría debe ser totalmente independiente y configurable.
+
+========================
+PERSONALIZACIÓN DEL PANEL
+========================
+
+Crear comandos Slash para personalizar completamente el panel:
+
+/ticket panel create
+
+Debe permitir configurar:
+
+- Título del embed
+- Descripción
+- Banner del panel
+- Imagen/icono del embed
+- Color del embed
+- Footer
+- Texto del botón/dropdown
+- Emoji de cada categoría
+- Nombre de cada categoría
+- Descripción de cada opción
+
+Ejemplo:
+
+🛠️ Soporte General
+"Necesitas ayuda con un problema general del servidor"
+
+========================
+SISTEMA DE ROLES
+========================
+
+Cada categoría debe tener sus propios roles asignados.
+
+Ejemplo:
+
+🛠️ Soporte General
+Roles con acceso:
+- @Soporte
+- @Moderadores
+
+🚨 Reportar Usuario
+Roles con acceso:
+- @Moderación
+- @Administración
+
+👑 Contactar Administración
+Roles con acceso:
+- @Dirección Ejecutiva
+
+Los roles configurados serán los ÚNICOS que podrán:
+
+- Ver el ticket
+- Reclamar el ticket
+- Cerrar el ticket
+- Gestionar el ticket
+
+Los demás usuarios NO podrán acceder aunque tengan permisos administrativos normales.
+
+Crear comandos:
+
+/ticket category add-role
+
+/ticket category remove-role
+
+/ticket category roles
+
+========================
+SISTEMA DE RECLAMACIÓN
+========================
+
+Cuando un ticket sea creado:
+
+Crear un botón:
+
+📌 Reclamar Ticket
+
+Al reclamarlo:
+
+- Guardar quién lo reclamó en SQLite.
+- Mostrar un mensaje:
+"Este ticket fue reclamado por @usuario"
+
+Solo los roles autorizados podrán reclamar.
+
+Crear botón:
+
+🔒 Cerrar Ticket
+
+Solo roles autorizados podrán cerrar.
+
+========================
+CREACIÓN DE TICKETS
+========================
+
+Cuando un usuario abre un ticket:
+
+Crear automáticamente un canal privado.
+
+Ejemplo:
+
+ticket-soporte-general-usuario
+
+Permisos:
+
+Usuario creador:
+✅ Ver canal
+✅ Escribir
+
+Roles asignados:
+✅ Ver canal
+✅ Gestionar ticket
+
+Resto:
+❌ Sin acceso
+
+========================
+CATEGORÍAS DE DISCORD
+========================
+
+Cada tipo de ticket debe poder enviarse a una categoría diferente del servidor.
+
+Ejemplo:
+
+🛠️ Soporte General
+Categoría Discord:
+"📂 Soporte"
+
+🚨 Reportar Usuario
+Categoría Discord:
+"📂 Reportes"
+
+🎉 Eventos
+Categoría Discord:
+"📂 Eventos"
+
+Crear comandos:
+
+/ticket category set
+
+Permitir seleccionar la categoría de Discord donde aparecerán los tickets.
+
+========================
+CONFIGURACIÓN POR COMANDOS
+========================
+
+Todo debe poder configurarse sin editar archivos.
+
+Usar comandos Slash:
+
+/ticket setup
+
+/ticket panel create
+
+/ticket panel edit
+
+/ticket category create
+
+/ticket category delete
+
+/ticket category list
+
+/ticket category roles
+
+/ticket logs setup
+
+/ticket config
+
+/ticket reset
+
+========================
+SISTEMA DE LOGS
+========================
+
+Crear sistema de logs configurable:
+
+Enviar registros a un canal elegido:
+
+- Ticket creado
+- Usuario que abrió ticket
+- Categoría
+- Ticket reclamado
+- Usuario que reclamó
+- Ticket cerrado
+- Usuario que cerró
+- Tiempo abierto
+
+Comando:
+
+/ticket logs set
+
+========================
+BASE DE DATOS SQLITE
+========================
+
+Crear tablas:
+
+tickets
+
+Campos:
+
+- ticket_id
+- guild_id
+- user_id
+- channel_id
+- category
+- claimed_by
+- created_at
+- closed_at
+- status
+
+
+ticket_categories
+
+Campos:
+
+- guild_id
+- category_name
+- emoji
+- description
+- discord_category_id
+
+
+ticket_roles
+
+Campos:
+
+- guild_id
+- ticket_category
+- role_id
+
+
+panel_config
+
+Campos:
+
+- guild_id
+- title
+- description
+- banner
+- icon
+- color
+- footer
+
+
+========================
+DISEÑO MODERNO
+========================
+
+Los embeds deben verse profesionales:
+
+- Diseño limpio
+- Emojis
+- Botones modernos
+- Dropdown elegante
+- Mensajes organizados
+
+Crear mensajes como:
+
+Ticket creado:
+
+"✅ Tu ticket fue creado correctamente.
+Un miembro del equipo te atenderá pronto."
+
+
+Ticket cerrado:
+
+"🔒 Este ticket ha sido cerrado.
+Gracias por contactar con Latin Universe."
+
+
+========================
+REQUISITOS EXTRA
+========================
+
+- Código completo funcional.
+- Sin placeholders.
+- Sin funciones simuladas.
+- Manejo correcto de errores.
+- Sistema modular con carpetas.
+- Archivo requirements.txt.
+- Archivo config.example.py.
+- Sistema preparado para múltiples servidores (Multi-Guild).
+- Guardar toda configuración en SQLite.
+- Código comentado.
+- Protección contra errores de permisos.
+- Sistema preparado para producción.
+
+
+Estructura esperada:
+
+bot/
+│
+├── main.py
+├── database/
+│   └── sqlite.py
+│
+├── cogs/
+│   ├── tickets.py
+│   ├── commands.py
+│   └── logs.py
+│
+├── utils/
+│   ├── embeds.py
+│   └── permissions.py
+│
+├── config.py
+└── requirements.txt
+
+
+El resultado final debe ser un bot premium de tickets comparable a sistemas como Ticket Tool, pero completamente propio y personalizable.
