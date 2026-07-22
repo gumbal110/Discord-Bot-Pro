@@ -16,7 +16,7 @@ from utils.embeds import (
     build_error_embed,
     build_success_embed,
 )
-from utils.permissions import is_admin
+from utils.permissions import ticket_admin_check
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -40,36 +40,109 @@ class TicketCommandsCog(commands.GroupCog, name="ticket"):
         super().__init__()
 
     # Subgrupos
-    panel    = app_commands.Group(name="panel",    description="Gestión del panel de tickets")
-    category = app_commands.Group(name="category", description="Gestión de categorías de tickets")
-    logs     = app_commands.Group(name="logs",     description="Configuración de logs")
+    panel      = app_commands.Group(name="panel",      description="Gestión del panel de tickets")
+    category   = app_commands.Group(name="category",   description="Gestión de categorías de tickets")
+    logs       = app_commands.Group(name="logs",       description="Configuración de logs")
+    admin_role = app_commands.Group(name="admin-role", description="Rol con acceso a todos los comandos del bot")
+
+    # ──────────────────────────────────────────────────────────────────────────
+    # /ticket admin-role set
+    # ──────────────────────────────────────────────────────────────────────────
+
+    @admin_role.command(name="set", description="Asigna el rol que tendrá permisos en todos los comandos del bot")
+    @app_commands.describe(rol="Rol que podrá gestionar el sistema de tickets completo")
+    @app_commands.default_permissions(administrator=True)
+    async def admin_role_set(self, interaction: discord.Interaction, rol: discord.Role) -> None:
+        """Solo los administradores del servidor pueden asignar el rol admin del bot."""
+        await interaction.response.defer(ephemeral=True)
+
+        if not interaction.user.guild_permissions.administrator:
+            await interaction.followup.send(
+                embed=build_error_embed(
+                    "Sin Permisos",
+                    "Solo los administradores del servidor pueden configurar el rol admin del bot.",
+                ),
+                ephemeral=True,
+            )
+            return
+
+        await self.bot.db.set_admin_role(interaction.guild_id, rol.id)
+        await interaction.followup.send(
+            embed=build_success_embed(
+                "Rol Admin Configurado",
+                f"{rol.mention} ahora tiene acceso a **todos** los comandos del sistema de tickets.\n\n"
+                f"Los miembros con este rol podrán usar `/ticket setup`, `/ticket panel`, "
+                f"`/ticket category`, `/ticket logs` y más, sin necesitar ser administradores del servidor.",
+            ),
+            ephemeral=True,
+        )
+
+    # ──────────────────────────────────────────────────────────────────────────
+    # /ticket admin-role remove
+    # ──────────────────────────────────────────────────────────────────────────
+
+    @admin_role.command(name="remove", description="Elimina el rol admin del bot (solo admins del servidor podrán usar los comandos)")
+    @app_commands.default_permissions(administrator=True)
+    async def admin_role_remove(self, interaction: discord.Interaction) -> None:
+        await interaction.response.defer(ephemeral=True)
+
+        if not interaction.user.guild_permissions.administrator:
+            await interaction.followup.send(
+                embed=build_error_embed("Sin Permisos", "Solo los administradores del servidor pueden hacer esto."),
+                ephemeral=True,
+            )
+            return
+
+        await self.bot.db.remove_admin_role(interaction.guild_id)
+        await interaction.followup.send(
+            embed=build_success_embed(
+                "Rol Admin Eliminado",
+                "Se eliminó el rol admin del bot. Ahora solo los administradores del servidor pueden usar los comandos.",
+            ),
+            ephemeral=True,
+        )
+
+    # ──────────────────────────────────────────────────────────────────────────
+    # /ticket admin-role show
+    # ──────────────────────────────────────────────────────────────────────────
+
+    @admin_role.command(name="show", description="Muestra el rol admin configurado actualmente")
+    async def admin_role_show(self, interaction: discord.Interaction) -> None:
+        await interaction.response.defer(ephemeral=True)
+        conf = await self.bot.db.get_guild_config(interaction.guild_id)
+        role_id = conf.get("admin_role_id") if conf else None
+
+        if role_id:
+            role = interaction.guild.get_role(role_id)
+            text = role.mention if role else f"`{role_id}` (rol eliminado)"
+            embed = build_success_embed("Rol Admin del Bot", f"El rol configurado es: {text}")
+        else:
+            embed = discord.Embed(
+                title="⚙️ Rol Admin del Bot",
+                description="_No hay un rol admin configurado._\nSolo los administradores del servidor pueden usar los comandos.\n\nUsa `/ticket admin-role set @rol` para configurar uno.",
+                color=discord.Color(0x5865F2),
+            )
+        await interaction.followup.send(embed=embed, ephemeral=True)
 
     # ──────────────────────────────────────────────────────────────────────────
     # /ticket setup
     # ──────────────────────────────────────────────────────────────────────────
 
     @app_commands.command(name="setup", description="Configura el bot de tickets con las categorías predeterminadas")
-    @app_commands.default_permissions(administrator=True)
+    @ticket_admin_check()
     async def setup_cmd(self, interaction: discord.Interaction) -> None:
         """Inicializa la configuración del servidor con categorías predeterminadas."""
         await interaction.response.defer(ephemeral=True)
 
-        if not is_admin(interaction.user):
-            await interaction.followup.send(
-                embed=build_error_embed("Sin Permisos", "Solo los administradores pueden usar este comando."),
-                ephemeral=True,
-            )
-            return
-
         # Categorías predeterminadas de Latin Universe
         default_categories = [
-            ("🛠️ Soporte General",      "🛠️", "Necesitas ayuda con un problema general del servidor"),
-            ("🚨 Reportar Usuario",     "🚨", "Reporta a un usuario por comportamiento inadecuado"),
-            ("🐞 Reportar Error",       "🐞", "Encontraste un error o bug en el servidor"),
-            ("🤝 Alianzas",             "🤝", "Propuestas de alianza con otros servidores"),
-            ("🎉 Eventos",              "🎉", "Consultas y propuestas relacionadas con eventos"),
-            ("💎 Donaciones / VIP",     "💎", "Información sobre donaciones y rangos VIP"),
-            ("👑 Contactar Admin",      "👑", "Contacta directamente con la Administración"),
+            ("🛠️ Soporte General",  "🛠️", "Necesitas ayuda con un problema general del servidor"),
+            ("🚨 Reportar Usuario", "🚨", "Reporta a un usuario por comportamiento inadecuado"),
+            ("🐞 Reportar Error",   "🐞", "Encontraste un error o bug en el servidor"),
+            ("🤝 Alianzas",         "🤝", "Propuestas de alianza con otros servidores"),
+            ("🎉 Eventos",          "🎉", "Consultas y propuestas relacionadas con eventos"),
+            ("💎 Donaciones / VIP", "💎", "Información sobre donaciones y rangos VIP"),
+            ("👑 Contactar Admin",  "👑", "Contacta directamente con la Administración"),
         ]
 
         created = 0
@@ -83,7 +156,6 @@ class TicketCommandsCog(commands.GroupCog, name="ticket"):
             if ok:
                 created += 1
 
-        # Configuración de panel predeterminada
         await self.bot.db.upsert_panel_config(
             interaction.guild_id,
             title="🎫 Sistema de Tickets — Latin Universe",
@@ -110,7 +182,7 @@ class TicketCommandsCog(commands.GroupCog, name="ticket"):
     # ──────────────────────────────────────────────────────────────────────────
 
     @app_commands.command(name="config", description="Muestra la configuración actual del sistema de tickets")
-    @app_commands.default_permissions(administrator=True)
+    @ticket_admin_check()
     async def config_cmd(self, interaction: discord.Interaction) -> None:
         await interaction.response.defer(ephemeral=True)
         panel = await self.bot.db.get_panel_config(interaction.guild_id)
@@ -124,18 +196,9 @@ class TicketCommandsCog(commands.GroupCog, name="ticket"):
     # ──────────────────────────────────────────────────────────────────────────
 
     @app_commands.command(name="reset", description="⚠️ Elimina TODA la configuración del servidor")
-    @app_commands.default_permissions(administrator=True)
+    @ticket_admin_check()
     async def reset_cmd(self, interaction: discord.Interaction) -> None:
-        """Elimina toda la configuración del servidor (irreversible)."""
         await interaction.response.defer(ephemeral=True)
-
-        if not is_admin(interaction.user):
-            await interaction.followup.send(
-                embed=build_error_embed("Sin Permisos", "Solo los administradores pueden usar este comando."),
-                ephemeral=True,
-            )
-            return
-
         await self.bot.db.reset_guild(interaction.guild_id)
         await interaction.followup.send(
             embed=build_success_embed(
@@ -159,7 +222,7 @@ class TicketCommandsCog(commands.GroupCog, name="ticket"):
         icono="URL del icono/thumbnail del embed",
         footer="Texto del pie del embed",
     )
-    @app_commands.default_permissions(administrator=True)
+    @ticket_admin_check()
     async def panel_create(
         self,
         interaction: discord.Interaction,
@@ -172,14 +235,6 @@ class TicketCommandsCog(commands.GroupCog, name="ticket"):
     ) -> None:
         await interaction.response.defer(ephemeral=True)
 
-        if not is_admin(interaction.user):
-            await interaction.followup.send(
-                embed=build_error_embed("Sin Permisos", "Solo los administradores pueden enviar el panel."),
-                ephemeral=True,
-            )
-            return
-
-        # Actualizar config si se proporcionaron valores
         update_fields = {}
         if titulo:      update_fields["title"]       = titulo
         if descripcion: update_fields["description"] = descripcion
@@ -191,10 +246,8 @@ class TicketCommandsCog(commands.GroupCog, name="ticket"):
         if update_fields:
             await self.bot.db.upsert_panel_config(interaction.guild_id, **update_fields)
 
-        # Cargar config actualizada
         config = await self.bot.db.get_panel_config(interaction.guild_id)
         if not config:
-            # Si no existe aún, crear config básica
             await self.bot.db.upsert_panel_config(
                 interaction.guild_id,
                 title="🎫 Sistema de Tickets — Latin Universe",
@@ -217,11 +270,8 @@ class TicketCommandsCog(commands.GroupCog, name="ticket"):
 
         embed = build_panel_embed(config)
         view = _get_panel_view(self.bot, categories)
-
-        # Enviar el panel en el canal donde se ejecutó el comando
         msg = await interaction.channel.send(embed=embed, view=view)
 
-        # Guardar message_id y channel_id en DB para restaurar al reiniciar
         await self.bot.db.upsert_panel_config(
             interaction.guild_id,
             channel_id=interaction.channel_id,
@@ -246,7 +296,7 @@ class TicketCommandsCog(commands.GroupCog, name="ticket"):
         icono="Nueva URL del icono",
         footer="Nuevo texto del pie",
     )
-    @app_commands.default_permissions(administrator=True)
+    @ticket_admin_check()
     async def panel_edit(
         self,
         interaction: discord.Interaction,
@@ -267,7 +317,6 @@ class TicketCommandsCog(commands.GroupCog, name="ticket"):
             )
             return
 
-        # Actualizar campos proporcionados
         update_fields = {}
         if titulo:      update_fields["title"]       = titulo
         if descripcion: update_fields["description"] = descripcion
@@ -282,7 +331,6 @@ class TicketCommandsCog(commands.GroupCog, name="ticket"):
         config = await self.bot.db.get_panel_config(interaction.guild_id)
         categories = await self.bot.db.get_categories(interaction.guild_id)
 
-        # Editar el mensaje existente
         try:
             channel = interaction.guild.get_channel(config["channel_id"])
             if not isinstance(channel, discord.TextChannel):
@@ -311,7 +359,7 @@ class TicketCommandsCog(commands.GroupCog, name="ticket"):
         emoji="Emoji para identificar la categoría",
         descripcion="Descripción mostrada en el dropdown",
     )
-    @app_commands.default_permissions(administrator=True)
+    @ticket_admin_check()
     async def category_create(
         self,
         interaction: discord.Interaction,
@@ -329,10 +377,7 @@ class TicketCommandsCog(commands.GroupCog, name="ticket"):
         )
         if not ok:
             await interaction.followup.send(
-                embed=build_error_embed(
-                    "Ya Existe",
-                    f"Ya existe una categoría llamada **{nombre}**.",
-                ),
+                embed=build_error_embed("Ya Existe", f"Ya existe una categoría llamada **{nombre}**."),
                 ephemeral=True,
             )
             return
@@ -352,7 +397,7 @@ class TicketCommandsCog(commands.GroupCog, name="ticket"):
 
     @category.command(name="delete", description="Elimina una categoría de tickets")
     @app_commands.describe(nombre="Nombre exacto de la categoría a eliminar")
-    @app_commands.default_permissions(administrator=True)
+    @ticket_admin_check()
     async def category_delete(self, interaction: discord.Interaction, nombre: str) -> None:
         await interaction.response.defer(ephemeral=True)
         ok = await self.bot.db.delete_category(interaction.guild_id, nombre)
@@ -362,7 +407,6 @@ class TicketCommandsCog(commands.GroupCog, name="ticket"):
                 ephemeral=True,
             )
             return
-
         await interaction.followup.send(
             embed=build_success_embed("Categoría Eliminada", f"La categoría **{nombre}** fue eliminada."),
             ephemeral=True,
@@ -384,10 +428,7 @@ class TicketCommandsCog(commands.GroupCog, name="ticket"):
             )
             return
 
-        embed = discord.Embed(
-            title="📂 Categorías de Tickets",
-            color=discord.Color(0x5865F2),
-        )
+        embed = discord.Embed(title="📂 Categorías de Tickets", color=discord.Color(0x5865F2))
         for cat in cats:
             roles = await self.bot.db.get_roles(interaction.guild_id, cat["category_name"])
             role_text = " ".join(f"<@&{rid}>" for rid in roles) if roles else "_Sin roles_"
@@ -396,11 +437,7 @@ class TicketCommandsCog(commands.GroupCog, name="ticket"):
             )
             embed.add_field(
                 name=f"{cat['emoji']} {cat['category_name']}",
-                value=(
-                    f"📝 {cat['description']}\n"
-                    f"🛡️ Roles: {role_text}\n"
-                    f"📁 Canal Discord: {discord_cat}"
-                ),
+                value=f"📝 {cat['description']}\n🛡️ Roles: {role_text}\n📁 Canal Discord: {discord_cat}",
                 inline=False,
             )
         embed.set_footer(text="Latin Universe • Sistema de Tickets")
@@ -411,16 +448,10 @@ class TicketCommandsCog(commands.GroupCog, name="ticket"):
     # ──────────────────────────────────────────────────────────────────────────
 
     @category.command(name="add-role", description="Añade un rol autorizado a una categoría")
-    @app_commands.describe(
-        nombre="Nombre exacto de la categoría",
-        rol="Rol que podrá gestionar estos tickets",
-    )
-    @app_commands.default_permissions(administrator=True)
+    @app_commands.describe(nombre="Nombre exacto de la categoría", rol="Rol que podrá gestionar estos tickets")
+    @ticket_admin_check()
     async def category_add_role(
-        self,
-        interaction: discord.Interaction,
-        nombre: str,
-        rol: discord.Role,
+        self, interaction: discord.Interaction, nombre: str, rol: discord.Role
     ) -> None:
         await interaction.response.defer(ephemeral=True)
 
@@ -441,10 +472,7 @@ class TicketCommandsCog(commands.GroupCog, name="ticket"):
             return
 
         await interaction.followup.send(
-            embed=build_success_embed(
-                "Rol Añadido",
-                f"{rol.mention} ahora puede gestionar tickets de **{nombre}**.",
-            ),
+            embed=build_success_embed("Rol Añadido", f"{rol.mention} ahora puede gestionar tickets de **{nombre}**."),
             ephemeral=True,
         )
 
@@ -453,16 +481,10 @@ class TicketCommandsCog(commands.GroupCog, name="ticket"):
     # ──────────────────────────────────────────────────────────────────────────
 
     @category.command(name="remove-role", description="Elimina un rol de una categoría")
-    @app_commands.describe(
-        nombre="Nombre exacto de la categoría",
-        rol="Rol a eliminar",
-    )
-    @app_commands.default_permissions(administrator=True)
+    @app_commands.describe(nombre="Nombre exacto de la categoría", rol="Rol a eliminar")
+    @ticket_admin_check()
     async def category_remove_role(
-        self,
-        interaction: discord.Interaction,
-        nombre: str,
-        rol: discord.Role,
+        self, interaction: discord.Interaction, nombre: str, rol: discord.Role
     ) -> None:
         await interaction.response.defer(ephemeral=True)
         ok = await self.bot.db.remove_role(interaction.guild_id, nombre, rol.id)
@@ -472,7 +494,6 @@ class TicketCommandsCog(commands.GroupCog, name="ticket"):
                 ephemeral=True,
             )
             return
-
         await interaction.followup.send(
             embed=build_success_embed("Rol Eliminado", f"{rol.mention} ya no tiene acceso a **{nombre}**."),
             ephemeral=True,
@@ -507,11 +528,10 @@ class TicketCommandsCog(commands.GroupCog, name="ticket"):
             )
             return
 
-        role_lines = []
-        for rid in role_ids:
-            role = interaction.guild.get_role(rid)
-            role_lines.append(role.mention if role else f"`{rid}` (eliminado)")
-
+        role_lines = [
+            interaction.guild.get_role(rid).mention if interaction.guild.get_role(rid) else f"`{rid}` (eliminado)"
+            for rid in role_ids
+        ]
         embed = discord.Embed(
             title=f"🛡️ Roles — {cat['emoji']} {nombre}",
             description="\n".join(role_lines),
@@ -521,36 +541,23 @@ class TicketCommandsCog(commands.GroupCog, name="ticket"):
         await interaction.followup.send(embed=embed, ephemeral=True)
 
     # ──────────────────────────────────────────────────────────────────────────
-    # /ticket category set (asigna categoría de Discord)
+    # /ticket category set
     # ──────────────────────────────────────────────────────────────────────────
 
-    @category.command(
-        name="set",
-        description="Asigna la categoría de Discord donde se crearán los canales de esta categoría",
-    )
-    @app_commands.describe(
-        nombre="Nombre exacto de la categoría de tickets",
-        categoria="Categoría de Discord destino",
-    )
-    @app_commands.default_permissions(administrator=True)
+    @category.command(name="set", description="Asigna la categoría de Discord donde se crearán los canales de tickets")
+    @app_commands.describe(nombre="Nombre exacto de la categoría de tickets", categoria="Categoría de Discord destino")
+    @ticket_admin_check()
     async def category_set(
-        self,
-        interaction: discord.Interaction,
-        nombre: str,
-        categoria: discord.CategoryChannel,
+        self, interaction: discord.Interaction, nombre: str, categoria: discord.CategoryChannel
     ) -> None:
         await interaction.response.defer(ephemeral=True)
-
-        ok = await self.bot.db.set_category_discord_channel(
-            interaction.guild_id, nombre, categoria.id
-        )
+        ok = await self.bot.db.set_category_discord_channel(interaction.guild_id, nombre, categoria.id)
         if not ok:
             await interaction.followup.send(
                 embed=build_error_embed("No Encontrada", f"No existe la categoría de tickets **{nombre}**."),
                 ephemeral=True,
             )
             return
-
         await interaction.followup.send(
             embed=build_success_embed(
                 "Canal Asignado",
@@ -565,35 +572,43 @@ class TicketCommandsCog(commands.GroupCog, name="ticket"):
 
     @logs.command(name="set", description="Establece el canal donde se enviarán los logs de tickets")
     @app_commands.describe(canal="Canal de texto para los logs")
-    @app_commands.default_permissions(administrator=True)
-    async def logs_set(
-        self,
-        interaction: discord.Interaction,
-        canal: discord.TextChannel,
-    ) -> None:
+    @ticket_admin_check()
+    async def logs_set(self, interaction: discord.Interaction, canal: discord.TextChannel) -> None:
         await interaction.response.defer(ephemeral=True)
         await self.bot.db.set_logs_channel(interaction.guild_id, canal.id)
         await interaction.followup.send(
-            embed=build_success_embed(
-                "Canal de Logs Configurado",
-                f"Los logs de tickets se enviarán a {canal.mention}.",
-            ),
+            embed=build_success_embed("Canal de Logs Configurado", f"Los logs de tickets se enviarán a {canal.mention}."),
             ephemeral=True,
         )
 
     # ──────────────────────────────────────────────────────────────────────────
-    # /ticket logs setup (alias descriptivo)
+    # /ticket logs setup (alias)
     # ──────────────────────────────────────────────────────────────────────────
 
     @logs.command(name="setup", description="Configura el canal de logs (igual que /ticket logs set)")
     @app_commands.describe(canal="Canal de texto para los logs")
-    @app_commands.default_permissions(administrator=True)
-    async def logs_setup(
-        self,
-        interaction: discord.Interaction,
-        canal: discord.TextChannel,
-    ) -> None:
+    @ticket_admin_check()
+    async def logs_setup(self, interaction: discord.Interaction, canal: discord.TextChannel) -> None:
         await self.logs_set.callback(self, interaction, canal)
+
+    # ──────────────────────────────────────────────────────────────────────────
+    # Manejo de errores de check
+    # ──────────────────────────────────────────────────────────────────────────
+
+    async def cog_app_command_error(
+        self, interaction: discord.Interaction, error: app_commands.AppCommandError
+    ) -> None:
+        if isinstance(error, app_commands.CheckFailure):
+            embed = build_error_embed("Sin Permisos", str(error))
+            try:
+                if interaction.response.is_done():
+                    await interaction.followup.send(embed=embed, ephemeral=True)
+                else:
+                    await interaction.response.send_message(embed=embed, ephemeral=True)
+            except Exception:
+                pass
+        else:
+            raise error
 
 
 async def setup(bot: commands.Bot) -> None:

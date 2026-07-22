@@ -86,13 +86,20 @@ class Database:
                 )
             """)
 
-            # ── Tabla: guild_config (logs, etc.) ──────────────────────────────
+            # ── Tabla: guild_config (logs, admin_role, etc.) ──────────────────
             await db.execute("""
                 CREATE TABLE IF NOT EXISTS guild_config (
                     guild_id         INTEGER PRIMARY KEY,
-                    logs_channel_id  INTEGER
+                    logs_channel_id  INTEGER,
+                    admin_role_id    INTEGER
                 )
             """)
+            # Migración: añadir admin_role_id si la columna no existe (DBs antiguas)
+            try:
+                await db.execute("ALTER TABLE guild_config ADD COLUMN admin_role_id INTEGER")
+                await db.commit()
+            except Exception:
+                pass  # La columna ya existe
 
             await db.commit()
 
@@ -361,6 +368,25 @@ class Database:
                 """INSERT INTO guild_config (guild_id, logs_channel_id) VALUES (?, ?)
                    ON CONFLICT(guild_id) DO UPDATE SET logs_channel_id=excluded.logs_channel_id""",
                 (guild_id, channel_id),
+            )
+            await db.commit()
+
+    async def set_admin_role(self, guild_id: int, role_id: int) -> None:
+        """Establece el rol con permisos de administrador del bot."""
+        async with aiosqlite.connect(self.path) as db:
+            await db.execute(
+                """INSERT INTO guild_config (guild_id, admin_role_id) VALUES (?, ?)
+                   ON CONFLICT(guild_id) DO UPDATE SET admin_role_id=excluded.admin_role_id""",
+                (guild_id, role_id),
+            )
+            await db.commit()
+
+    async def remove_admin_role(self, guild_id: int) -> None:
+        """Elimina el rol de administrador del bot."""
+        async with aiosqlite.connect(self.path) as db:
+            await db.execute(
+                "UPDATE guild_config SET admin_role_id=NULL WHERE guild_id=?",
+                (guild_id,),
             )
             await db.commit()
 
