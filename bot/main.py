@@ -57,8 +57,15 @@ class LatinUniverseBot(commands.Bot):
     async def setup_hook(self) -> None:
         """Inicialización asíncrona: DB, cogs y sincronización de comandos."""
         # 1. Inicializar base de datos
-        await self.db.init()
-        logger.info("Base de datos inicializada correctamente.")
+        try:
+            await self.db.init()
+            logger.info("Base de datos inicializada correctamente.")
+        except Exception as exc:
+            logger.critical(
+                "Error FATAL al inicializar la base de datos. El bot no puede arrancar.",
+                exc_info=True,   # imprime el traceback completo en consola
+            )
+            raise SystemExit(1) from exc
 
         # 2. Cargar cogs
         for cog in COGS:
