@@ -112,6 +112,52 @@ class Database:
                 )
             """)
 
+            # ── Tabla: verification_config ────────────────────────────────────
+            await db.execute("""
+                CREATE TABLE IF NOT EXISTS verification_config (
+                    guild_id     INTEGER PRIMARY KEY,
+                    channel_id   INTEGER,
+                    message_id   INTEGER,
+                    title        TEXT    NOT NULL DEFAULT '✅ Verificación',
+                    description  TEXT    NOT NULL DEFAULT 'Haz clic en el botón para iniciar la verificación y obtener tus roles.',
+                    banner_url   TEXT,
+                    color        TEXT    NOT NULL DEFAULT '7C3AED',
+                    button_label TEXT    NOT NULL DEFAULT '✅ Verificarme',
+                    enabled      INTEGER NOT NULL DEFAULT 1
+                )
+            """)
+
+            # ── Tabla: verification_questions ─────────────────────────────────
+            await db.execute("""
+                CREATE TABLE IF NOT EXISTS verification_questions (
+                    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+                    guild_id       INTEGER NOT NULL,
+                    question_order INTEGER NOT NULL,
+                    question_text  TEXT    NOT NULL,
+                    UNIQUE(guild_id, question_order)
+                )
+            """)
+
+            # ── Tabla: verification_options ───────────────────────────────────
+            await db.execute("""
+                CREATE TABLE IF NOT EXISTS verification_options (
+                    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+                    question_id  INTEGER NOT NULL
+                                 REFERENCES verification_questions(id) ON DELETE CASCADE,
+                    option_label TEXT    NOT NULL,
+                    option_emoji TEXT,
+                    role_id      INTEGER NOT NULL
+                )
+            """)
+
+            # ── Tabla: autorole_config ────────────────────────────────────────
+            await db.execute("""
+                CREATE TABLE IF NOT EXISTS autorole_config (
+                    guild_id INTEGER PRIMARY KEY,
+                    role_id  INTEGER NOT NULL
+                )
+            """)
+
             await db.commit()
 
     # ──────────────────────────────────────────────────────────────────────────
@@ -404,7 +450,14 @@ class Database:
     async def reset_guild(self, guild_id: int) -> None:
         """Elimina toda la configuración de un guild."""
         async with aiosqlite.connect(self.path) as db:
-            for table in ("tickets", "ticket_categories", "ticket_roles", "panel_config", "guild_config", "welcome_config"):
+            await db.execute("PRAGMA foreign_keys=ON")
+            for table in (
+                "tickets", "ticket_categories", "ticket_roles",
+                "panel_config", "guild_config", "welcome_config",
+                "verification_questions",   # opciones se eliminan en cascade
+                "verification_config",
+                "autorole_config",
+            ):
                 await db.execute(f"DELETE FROM {table} WHERE guild_id=?", (guild_id,))
             await db.commit()
 
@@ -439,3 +492,153 @@ class Database:
                     values,
                 )
                 await db.commit()
+
+    # ──────────────────────────────────────────────────────────────────────────
+    # Verification config
+    # ──────────────────────────────────────────────────────────────────────────
+
+    async def get_verification_config(self, guild_id: int) -> Optional[dict]:
+        async with aiosqlite.connect(self.path) as db:
+            db.row_factory = aiosqlite.Row
+            async with db.execute(
+                "SELECT * FROM verification_config WHERE guild_id=?", (guild_id,)
+            ) as cursor:
+                row = await cursor.fetchone()
+                return dict(row) if row else None
+
+    async def set_verification_config(self, guild_id: int, **kwargs) -> None:
+        existing = await self.get_verification_config(guild_id)
+        async with aiosqlite.connect(self.path) as db:
+            if not existing:
+                await db.execute(
+                    "INSERT INTO verification_config (guild_id) VALUES (?)", (guild_id,)
+                )
+                await db.commit()
+            if kwargs:
+                fields = [f"{k} = ?" for k in kwargs]
+                values = list(kwargs.values()) + [guild_id]
+                await db.execute(
+                    f"UPDATE verification_config SET {', '.join(fields)} WHERE guild_id=?",
+                    values,
+                )
+                await db.commit()
+
+    async def get_all_verification_configs(self) -> list[dict]:
+        """Devuelve todos los paneles de verificación (para restaurar views al arrancar)."""
+        async with aiosqlite.connect(self.path) as db:
+            db.row_factory = aiosqlite.Row
+            async with db.execute(
+                "SELECT * FROM verification_config WHERE message_id IS NOT NULL"
+            ) as cursor:
+                return [dict(r) for r in await cursor.fetchall()]
+
+    # ──────────────────────────────────────────────────────────────────────────
+    # Verification questions
+    # ──────────────────────────────────────────────────────────────────────────
+
+    async def get_questions(self, guild_id: int) -> list[dict]:
+        async with aiosqlite.connect(self.path) as db:
+            db.row_factory = aiosqlite.Row
+            async with db.execute(
+                "SELECT * FROM verification_questions WHERE guild_id=? ORDER BY question_order",
+                (guild_id,),
+            ) as cursor:
+                return [dict(r) for r in await cursor.fetchall()]
+
+    async def get_question_by_order(self, guild_id: int, order: int) -> Optional[dict]:
+        async with aiosqlite.connect(self.path) as db:
+            db.row_factory = aiosqlite.Row
+            async with db.execute(
+                "SELECT * FROM verification_questions WHERE guild_id=? AND question_order=?",
+                (guild_id, order),
+            ) as cursor:
+                row = await cursor.fetchone()
+                return dict(row) if row else None
+
+    async def upsert_question(self, guild_id: int, order: int, text: str) -> int:
+        """Crea o actualiza una pregunta. Devuelve el id."""
+        async with aiosqlite.connect(self.path) as db:
+            cursor = await db.execute(
+                "UPDATE verification_questions SET question_text=? WHERE guild_id=? AND question_order=?",
+                (text, guild_id, order),
+            )
+            if cursor.rowcount == 0:
+                cursor = await db.execute(
+                    "INSERT INTO verification_questions (guild_id, question_order, question_text) VALUES (?,?,?)",
+                    (guild_id, order, text),
+                )
+            await db.commit()
+            async with db.execute(
+                "SELECT id FROM verification_questions WHERE guild_id=? AND question_order=?",
+                (guild_id, order),
+            ) as c:
+                row = await c.fetchone()
+                return row[0]
+
+    async def delete_question(self, guild_id: int, order: int) -> bool:
+        async with aiosqlite.connect(self.path) as db:
+            await db.execute("PRAGMA foreign_keys=ON")
+            cursor = await db.execute(
+                "DELETE FROM verification_questions WHERE guild_id=? AND question_order=?",
+                (guild_id, order),
+            )
+            await db.commit()
+            return cursor.rowcount > 0
+
+    # ──────────────────────────────────────────────────────────────────────────
+    # Verification options
+    # ──────────────────────────────────────────────────────────────────────────
+
+    async def get_options(self, question_id: int) -> list[dict]:
+        async with aiosqlite.connect(self.path) as db:
+            db.row_factory = aiosqlite.Row
+            async with db.execute(
+                "SELECT * FROM verification_options WHERE question_id=?", (question_id,)
+            ) as cursor:
+                return [dict(r) for r in await cursor.fetchall()]
+
+    async def add_option(
+        self, question_id: int, label: str, emoji: Optional[str], role_id: int
+    ) -> int:
+        async with aiosqlite.connect(self.path) as db:
+            cursor = await db.execute(
+                "INSERT INTO verification_options (question_id, option_label, option_emoji, role_id) VALUES (?,?,?,?)",
+                (question_id, label, emoji, role_id),
+            )
+            await db.commit()
+            return cursor.lastrowid
+
+    async def delete_option(self, option_id: int) -> bool:
+        async with aiosqlite.connect(self.path) as db:
+            cursor = await db.execute(
+                "DELETE FROM verification_options WHERE id=?", (option_id,)
+            )
+            await db.commit()
+            return cursor.rowcount > 0
+
+    # ──────────────────────────────────────────────────────────────────────────
+    # Auto-rol
+    # ──────────────────────────────────────────────────────────────────────────
+
+    async def get_autorole(self, guild_id: int) -> Optional[int]:
+        """Devuelve el role_id del auto-rol, o None si no está configurado."""
+        async with aiosqlite.connect(self.path) as db:
+            async with db.execute(
+                "SELECT role_id FROM autorole_config WHERE guild_id=?", (guild_id,)
+            ) as cursor:
+                row = await cursor.fetchone()
+                return row[0] if row else None
+
+    async def set_autorole(self, guild_id: int, role_id: int) -> None:
+        async with aiosqlite.connect(self.path) as db:
+            await db.execute(
+                """INSERT INTO autorole_config (guild_id, role_id) VALUES (?,?)
+                   ON CONFLICT(guild_id) DO UPDATE SET role_id=excluded.role_id""",
+                (guild_id, role_id),
+            )
+            await db.commit()
+
+    async def remove_autorole(self, guild_id: int) -> None:
+        async with aiosqlite.connect(self.path) as db:
+            await db.execute("DELETE FROM autorole_config WHERE guild_id=?", (guild_id,))
+            await db.commit()

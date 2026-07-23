@@ -31,6 +31,8 @@ COGS = [
     "cogs.tickets",
     "cogs.commands",
     "cogs.welcome",
+    "cogs.embed_sender",
+    "cogs.verification",
 ]
 
 

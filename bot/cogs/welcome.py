@@ -36,12 +36,81 @@ class WelcomeCog(commands.Cog, name="welcome"):
         description="⚙️ Configura el sistema de bienvenida del servidor.",
     )
 
+    # ── Grupo de comandos /autorol ─────────────────────────────────────────────
+    autorole_group = app_commands.Group(
+        name="autorol",
+        description="🎭 Configura el rol automático que se asigna al entrar al servidor.",
+    )
+
+    @autorole_group.command(name="set", description="✅ Establece el rol automático al entrar.")
+    @app_commands.describe(rol="Rol que se asignará a cada nuevo miembro.")
+    @ticket_admin_check()
+    async def autorole_set(self, interaction: discord.Interaction, rol: discord.Role) -> None:
+        await interaction.response.defer(ephemeral=True)
+        if rol.managed or rol.is_bot_managed() or rol >= interaction.guild.me.top_role:
+            await interaction.followup.send(
+                embed=discord.Embed(
+                    title="❌ Rol no válido",
+                    description="No puedo asignar ese rol. Asegúrate de que mi rol esté por encima de él.",
+                    color=0xEF4444,
+                )
+            )
+            return
+        await self.bot.db.set_autorole(interaction.guild_id, rol.id)
+        await interaction.followup.send(
+            embed=discord.Embed(
+                title="✅ Auto-rol configurado",
+                description=f"Cada nuevo miembro recibirá automáticamente el rol {rol.mention}.",
+                color=0x22C55E,
+            )
+        )
+
+    @autorole_group.command(name="quitar", description="🔕 Desactiva el rol automático.")
+    @ticket_admin_check()
+    async def autorole_quitar(self, interaction: discord.Interaction) -> None:
+        await interaction.response.defer(ephemeral=True)
+        await self.bot.db.remove_autorole(interaction.guild_id)
+        await interaction.followup.send(
+            embed=discord.Embed(title="✅ Auto-rol desactivado", color=0x22C55E)
+        )
+
+    @autorole_group.command(name="ver", description="👁️ Muestra el rol automático actual.")
+    @ticket_admin_check()
+    async def autorole_ver(self, interaction: discord.Interaction) -> None:
+        await interaction.response.defer(ephemeral=True)
+        role_id = await self.bot.db.get_autorole(interaction.guild_id)
+        if role_id:
+            role = interaction.guild.get_role(role_id)
+            desc = f"Auto-rol activo: {role.mention}" if role else f"Rol `{role_id}` (ya no existe en el servidor)"
+            color = 0x22C55E if role else 0xF59E0B
+        else:
+            desc  = "No hay auto-rol configurado. Usa `/autorol set @rol` para activarlo."
+            color = 0xF59E0B
+        await interaction.followup.send(
+            embed=discord.Embed(title="🎭 Auto-rol", description=desc, color=color)
+        )
+
     # ── Evento on_member_join ─────────────────────────────────────────────────
 
     @commands.Cog.listener()
     async def on_member_join(self, member: discord.Member) -> None:
-        """Envía la tarjeta de bienvenida cuando alguien entra al servidor."""
-        db  = self.bot.db
+        """Asigna auto-rol y envía la tarjeta de bienvenida cuando alguien entra."""
+        db = self.bot.db
+
+        # ── Auto-rol ──────────────────────────────────────────────────────────
+        autorole_id = await db.get_autorole(member.guild.id)
+        if autorole_id:
+            role = member.guild.get_role(autorole_id)
+            if role:
+                try:
+                    await member.add_roles(role, reason="Auto-rol automático al entrar")
+                    logger.info(f"Auto-rol '{role.name}' asignado a {member}")
+                except discord.Forbidden:
+                    logger.warning(f"Sin permisos para asignar auto-rol '{role.name}' a {member}")
+                except Exception as e:
+                    logger.error(f"Error asignando auto-rol: {e}", exc_info=True)
+
+        # ── Bienvenida ────────────────────────────────────────────────────────
         cfg = await db.get_welcome_config(member.guild.id)
 
         if not cfg or not cfg.get("enabled") or not cfg.get("channel_id"):
