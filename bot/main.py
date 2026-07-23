@@ -30,6 +30,7 @@ COGS = [
     "cogs.logs",
     "cogs.tickets",
     "cogs.commands",
+    "cogs.welcome",
 ]
 
 

@@ -101,6 +101,17 @@ class Database:
             except Exception:
                 pass  # La columna ya existe
 
+            # ── Tabla: welcome_config ─────────────────────────────────────────
+            await db.execute("""
+                CREATE TABLE IF NOT EXISTS welcome_config (
+                    guild_id    INTEGER PRIMARY KEY,
+                    channel_id  INTEGER,
+                    banner_url  TEXT,
+                    message     TEXT    NOT NULL DEFAULT '¡Gracias por unirte! Lee las reglas y pásatela bien. 🎉',
+                    enabled     INTEGER NOT NULL DEFAULT 1
+                )
+            """)
+
             await db.commit()
 
     # ──────────────────────────────────────────────────────────────────────────
@@ -393,6 +404,38 @@ class Database:
     async def reset_guild(self, guild_id: int) -> None:
         """Elimina toda la configuración de un guild."""
         async with aiosqlite.connect(self.path) as db:
-            for table in ("tickets", "ticket_categories", "ticket_roles", "panel_config", "guild_config"):
+            for table in ("tickets", "ticket_categories", "ticket_roles", "panel_config", "guild_config", "welcome_config"):
                 await db.execute(f"DELETE FROM {table} WHERE guild_id=?", (guild_id,))
             await db.commit()
+
+    # ──────────────────────────────────────────────────────────────────────────
+    # Welcome config
+    # ──────────────────────────────────────────────────────────────────────────
+
+    async def get_welcome_config(self, guild_id: int) -> Optional[dict]:
+        """Devuelve la configuración de bienvenida de un guild."""
+        async with aiosqlite.connect(self.path) as db:
+            db.row_factory = aiosqlite.Row
+            async with db.execute(
+                "SELECT * FROM welcome_config WHERE guild_id=?", (guild_id,)
+            ) as cursor:
+                row = await cursor.fetchone()
+                return dict(row) if row else None
+
+    async def set_welcome_config(self, guild_id: int, **kwargs) -> None:
+        """Crea o actualiza la configuración de bienvenida (upsert)."""
+        existing = await self.get_welcome_config(guild_id)
+        async with aiosqlite.connect(self.path) as db:
+            if not existing:
+                await db.execute(
+                    "INSERT INTO welcome_config (guild_id) VALUES (?)", (guild_id,)
+                )
+                await db.commit()
+            if kwargs:
+                fields = [f"{k} = ?" for k in kwargs]
+                values = list(kwargs.values()) + [guild_id]
+                await db.execute(
+                    f"UPDATE welcome_config SET {', '.join(fields)} WHERE guild_id=?",
+                    values,
+                )
+                await db.commit()
